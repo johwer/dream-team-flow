@@ -107,7 +107,7 @@ See **[Security Guide](SECURITY.md)**.
 |------|-------|
 | Agents | 29 (in 8 domains) |
 | Skills | 96+ (conventions, performance, workflows, security, marketing) |
-| Commands | 25 (orchestration, review, triage, infra, analytics) |
+| Commands | 26 (orchestration, review, triage, infra, analytics) |
 | Scripts | 50 (quality gates, terraform, memory, cost tracking) |
 | Roles | 12 (dev, data, infra, QA, PO, sales, marketing, ops) |
 | Token baseline | ~5,750 per prompt (0.6% of context) |
