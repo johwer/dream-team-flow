@@ -352,7 +352,7 @@ Or multiple tickets:
 5. **Installs dependencies** in the frontend
 6. **Copies `.env.local`** from the main repo
 7. **Opens your terminal** with a new window
-8. **Starts Claude in tmux** with `--dangerously-skip-permissions`
+8. **Starts Claude in tmux** with `--permission-mode auto`
 9. **Sends `/my-dream-team`** with the ticket description
 
 ### What the Dream Team does

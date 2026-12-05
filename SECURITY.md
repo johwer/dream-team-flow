@@ -4,7 +4,7 @@
 🔒 Security is not optional — it's the foundation everything else builds on.
 ```
 
-Dream Team Flow uses Claude Code's security features to create safe, fast, autonomous development. This guide explains what's available, how to adopt it progressively, and how it works with the Dream Team's `--dangerously-skip-permissions` mode.
+Dream Team Flow uses Claude Code's security features to create safe, fast, autonomous development. This guide explains what's available, how to adopt it progressively, and how it works with **auto mode**, the permission mode Dream Team sessions launch in (`claude --permission-mode auto`).
 
 ---
 
@@ -16,14 +16,15 @@ Dream Team Flow uses Claude Code's security features to create safe, fast, auton
 4. [Level 1 — Personal Baseline](#4-level-1--personal-baseline)
 5. [Level 2 — Project Standard](#5-level-2--project-standard)
 6. [Level 3 — Team Enforced](#6-level-3--team-enforced)
-7. [How It Works With --dangerously-skip-permissions](#7-how-it-works-with---dangerously-skip-permissions)
+7. [How It Works With Auto Mode](#7-how-it-works-with-auto-mode)
 8. [The Sandbox Explained](#8-the-sandbox-explained)
 9. [Network Isolation & The Proxy](#9-network-isolation--the-proxy)
 10. [Permission Rules Deep Dive](#10-permission-rules-deep-dive)
 11. [Settings File Hierarchy](#11-settings-file-hierarchy)
-12. [Auditing & Monitoring](#12-auditing--monitoring)
-13. [All Available Settings](#13-all-available-settings)
-14. [FAQ](#14-faq)
+12. [Untrusted Repos, Skills and MCP](#12-untrusted-repos-skills-and-mcp)
+13. [Auditing & Monitoring](#13-auditing--monitoring)
+14. [All Available Settings](#14-all-available-settings)
+15. [FAQ](#15-faq)
 
 ---
 
@@ -36,9 +37,9 @@ When you run Dream Team Flow, you're giving AI agents access to:
 - Your Docker environment
 - Network access (API calls, package installs)
 
-In full Dream Team mode with `--dangerously-skip-permissions`, agents run autonomously without asking you to approve each action. This is powerful — but it means **the safety net must be built into the configuration**, not into manual approval.
+Dream Team sessions run in auto mode: a classifier reviews each action instead of asking you. That removes most prompts, but the classifier makes judgement calls and Anthropic gives no guarantee for it. **The things that must never happen belong in configuration that always applies**: deny rules, the sandbox and the network allowlist.
 
-The security ladder below gives you that safety net. Each level adds controls that work **even in bypass mode**, so agents can move fast while staying within boundaries you define.
+The security ladder below gives you that safety net. Each level adds controls that hold in every permission mode.
 
 ---
 
@@ -46,19 +47,19 @@ The security ladder below gives you that safety net. Each level adds controls th
 
 | Level | Name | Who | File | What it does |
 |-------|------|-----|------|-------------|
-| 0 | Default | Everyone (out of the box) | — | No sandbox, prompts for everything |
-| **1** | **Personal Baseline** | All developers | `~/.claude/settings.local.json` | Sandbox + network isolation + secret protection |
-| **2** | **Project Standard** | Teams sharing a repo | `<repo>/.claude/settings.json` | Approved command allowlist + curl/wget blocked |
-| **3** | **Team Enforced** | Admins (Claude Teams/Enterprise) | Admin console | Managed settings users can't override |
+| 0 | Default | Everyone (out of the box) | — | No sandbox, no deny rules |
+| **1** | **Personal Baseline** | All developers | `~/.claude/settings.json` (merge) | Sandbox + network isolation + secret protection |
+| **2** | **Project Standard** | Teams sharing a repo | `<repo>/.claude/settings.json` | Narrow command allowlist + curl/wget blocked + no push to main |
+| **3** | **Team Enforced** | Admins (Claude Teams/Enterprise) | Managed settings | Rules users can't override, bypass disabled, sandbox fails closed |
 
-**Recommendation:** Every DTF user should be at **Level 1** minimum. Teams should aim for **Level 2**. Enterprise deployments should use **Level 3**.
+**Recommendation:** Every DTF user should be at **Level 1** minimum. Teams should aim for **Level 2**. Organizations should use **Level 3**.
 
 ```
 Level 0        Level 1              Level 2                Level 3
 Default   →   Sandbox ON      →   Shared allowlist   →   Managed lockdown
               Secrets blocked      curl/wget blocked      Users can't override
-              Network limited      Team-wide rules        Admin-controlled
-              Auto-approve bash    Based on real data     No unsandboxed cmds
+              Network limited      No push to main        Bypass disabled
+                                   Merge stays human      Sandbox fails closed
 ```
 
 ---
@@ -76,13 +77,19 @@ This walks you through the ladder, audits your current state, and applies your c
 ### Manual setup
 
 ```bash
-# Level 1 — copy to your personal settings
-cp <dtf-repo>/security/level-1-personal.json ~/.claude/settings.local.json
+# Level 1 — MERGE into your personal settings. Do not copy over the file:
+# ~/.claude/settings.json also holds your hooks, env and preferences.
+jq -s '.[0] * .[1] | del(."_comment")' ~/.claude/settings.json <dtf-repo>/security/level-1-personal.json > /tmp/settings.json \
+  && mv /tmp/settings.json ~/.claude/settings.json
 
 # Level 2 — copy to your project (and commit)
 cp <dtf-repo>/security/level-2-project.json <monorepo>/.claude/settings.json
 cd <monorepo> && git add .claude/settings.json && git commit -m "Add Claude Code security settings"
 ```
+
+`jq`'s `*` merge replaces arrays rather than concatenating them: if you already have `permissions.deny` rules, merge that list by hand.
+
+Check the result with `/status` (the "Setting sources" line) and `/permissions` in a Claude Code session.
 
 ### Audit only
 
@@ -94,7 +101,7 @@ cd <monorepo> && git add .claude/settings.json && git commit -m "Add Claude Code
 
 ## 4. Level 1 — Personal Baseline
 
-**File:** `~/.claude/settings.local.json` (personal, never committed)
+**File:** `~/.claude/settings.json` (personal, never committed). Claude Code has no user-level `settings.local.json`; only projects have one.
 
 ### What it does
 
@@ -102,62 +109,34 @@ cd <monorepo> && git add .claude/settings.json && git commit -m "Add Claude Code
 |---------|---------|--------|
 | 🏗️ Sandbox | `sandbox.enabled: true` | Bash commands run in an isolated environment |
 | 🌐 Network | `sandbox.network.allowedDomains` | Only GitHub, npm, NuGet, localhost can be reached |
-| 🔑 Secrets | `permissions.deny: Read(.env*)` | .env, .ssh, credential files blocked from reading |
-| 💥 Destructive | `permissions.deny: Bash(rm -rf /)` | Catastrophic commands blocked |
-| 🐳 Docker | `sandbox.excludedCommands: ["docker"]` | Docker runs outside sandbox (needs host access) |
-| ⚡ Auto-approve | `sandbox.autoAllowBashIfSandboxed: true` | Sandboxed bash skips permission prompts |
+| 🔑 Secrets | `permissions.deny: Read(...)` | .env, .ssh, AWS, gh, Docker, npm and NuGet credentials blocked from reading |
+| 💥 Destructive | `permissions.deny: Bash(...)` | Force push, push to main, `reset --hard`, catastrophic `rm` blocked |
+| 🐳 Docker | `sandbox.excludedCommands` | `docker compose`, `docker ps`, `docker logs` run outside the sandbox |
+| ⚡ Auto-approve | `sandbox.autoAllowBashIfSandboxed: true` | Sandboxed bash skips permission prompts (default is `false` since v2.1.324) |
 | 🔌 Localhost | `sandbox.network.allowLocalBinding: true` | Dev servers (Vite, dotnet) can bind ports |
 
 ### Why this makes Claude faster
 
-With sandbox enabled and `autoAllowBashIfSandboxed: true`, Claude **stops asking permission for every bash command**. The sandbox is the trust boundary — anything inside it is safe by design. You get fewer interruptions AND better security.
+With sandbox enabled and `autoAllowBashIfSandboxed: true`, Claude stops asking permission for sandboxed bash commands. Deny rules still apply. The sandbox and the network allowlist are the boundary.
 
 ### Config file
 
-```json
-{
-  "permissions": {
-    "deny": [
-      "Read(.env*)",
-      "Read(**/.ssh/**)",
-      "Read(**/*credential*)",
-      "Read(**/*secret*)",
-      "Bash(rm -rf /)",
-      "Bash(rm -rf ~)",
-      "Bash(git push --force *)",
-      "Bash(git reset --hard*)",
-      "Bash(git clean -fd*)"
-    ]
-  },
-  "sandbox": {
-    "enabled": true,
-    "autoAllowBashIfSandboxed": true,
-    "excludedCommands": ["docker", "docker-compose"],
-    "allowUnsandboxedCommands": true,
-    "network": {
-      "allowedDomains": [
-        "github.com", "*.github.com",
-        "api.anthropic.com",
-        "registry.npmjs.org", "*.npmjs.org",
-        "nuget.org", "*.nuget.org",
-        "localhost"
-      ],
-      "allowUnixSockets": ["/var/run/docker.sock"],
-      "allowLocalBinding": true
-    }
-  }
-}
-```
+See `security/level-1-personal.json` in the DTF repo.
 
 ### Allowed network domains explained
 
 | Domain | Why |
 |--------|-----|
 | `github.com`, `*.github.com` | git push/pull, gh CLI, API calls |
-| `api.anthropic.com` | Claude API (required) |
 | `registry.npmjs.org`, `*.npmjs.org` | npm install |
 | `nuget.org`, `*.nuget.org` | dotnet restore |
 | `localhost` | Local API testing, dev servers |
+
+`api.anthropic.com` is **not** on the list. Claude Code itself runs outside the sandbox and doesn't need it there, and leaving it open lets a sandboxed command talk to the Claude API with someone else's key.
+
+### Adjust the branch name
+
+The deny rules block pushes to `main`. If your default branch is `master` or `develop`, change the three `main` rules.
 
 ---
 
@@ -167,46 +146,54 @@ With sandbox enabled and `autoAllowBashIfSandboxed: true`, Claude **stops asking
 
 ### What it adds
 
-Level 2 adds a **command allowlist** — pre-approved bash commands that Claude can run without prompts, even without sandbox. This is based on **real usage data from Dream Team sessions** (5244 logged tool calls analyzed).
+Level 2 adds a **command allowlist**: pre-approved commands Claude can run without prompts. It started from real usage data from Dream Team sessions (5244 logged tool calls) and was then narrowed so no allow rule covers a command that can merge, deploy, or run arbitrary code.
 
-### Allow list (based on real DTF usage)
+### Allow list
 
-| Category | Commands | Calls observed |
-|----------|----------|---------------|
-| **Node.js** | `npm run *`, `npm install*`, `npx *` | 85 |
-| **dotnet** | `dotnet *` | 23 |
-| **Git (safe)** | `git status*`, `git diff*`, `git log*`, `git branch*`, `git stash*`, `git fetch*`, `git checkout*`, `git add *`, `git commit *`, `git pull*`, `git push`, `git push origin *`, `git push -u *`, `git worktree *`, `git rebase *` | 312 |
-| **GitHub CLI** | `gh *` | 87 |
-| **Jira** | `acli *` | 63 |
-| **Docker** | `docker *`, `docker-compose *` | 84 |
-| **tmux** | `tmux *` | 12 |
-| **File ops** | `ls *`, `mkdir *`, `cp *`, `chmod *`, `cat *`, `head *`, `tail *`, `wc *`, `pwd` | 65+ |
-| **System** | `lsof *`, `ps *`, `sleep *` | 27+ |
-| **DTF scripts** | `bash ~/.claude/scripts/*`, `bash scripts/*` | 94 |
-| **Open** | `open *` | 7 |
+| Category | Commands |
+|----------|----------|
+| **Node.js** | `npm run *`, `npm ci`, `npm install` (no new packages) |
+| **dotnet** | `dotnet build*`, `dotnet test*`, `dotnet run*`, `dotnet format*` |
+| **Git** | `git status*`, `git diff*`, `git log*`, `git branch*`, `git stash*`, `git fetch*`, `git checkout*`, `git add *`, `git commit *`, `git pull*`, `git push -u origin *`, `git push --force-with-lease*`, `git worktree *`, `git rebase *` |
+| **GitHub CLI** | `gh pr view/list/diff/checks/create`, `gh run view/list` |
+| **Jira** | `acli jira workitem view/search` |
+| **Docker** | `docker compose *`, `docker ps*`, `docker logs *` |
+| **tmux** | `tmux *` |
+| **File ops** | `ls *`, `mkdir *`, `cat *`, `head *`, `tail *`, `wc *`, `pwd` |
+| **System** | `lsof *`, `ps *` |
+| **DTF scripts** | `bash ~/.claude/scripts/*` |
+
+### Ask list (a human or the auto mode classifier decides)
+
+| Command | Why |
+|---------|-----|
+| `npm install <pkg>` | Adds a dependency (supply chain) |
+| `npx *` | Downloads and runs code from npm |
+| `gh api *` | Can do anything the token can, including deletes |
+| `docker run *`, `docker exec *` | `docker run -v /:/host` reaches the whole machine |
 
 ### Deny list
 
 | Command | Why blocked |
 |---------|------------|
-| `curl *` | Prevents arbitrary downloads. Use `WebFetch` tool instead |
-| `wget *` | Same as curl |
+| `curl *`, `wget *` | Prevents arbitrary downloads. Use the `WebFetch` tool instead |
+| `git push … main`, `git push …:main` | Every push to the default branch may deploy. Changes go through a PR |
+| `git push --force` / `-f` (any position) | Destructive force push (use `--force-with-lease` instead) |
+| `gh pr merge*` | A human merges |
+| `gh repo delete*` | Irreversible |
 | `rm -rf /`, `rm -rf ~` | Catastrophic filesystem destruction |
-| `git push --force *` | Destructive force push (use `--force-with-lease` instead) |
-| `git reset --hard*` | Discards all uncommitted work |
-| `git clean -fd*` | Deletes untracked files permanently |
-| `Read(.env*)` | Protects secrets and credentials |
-| `Read(**/.ssh/**)` | Protects SSH keys |
+| `git reset --hard*`, `git clean -fd*` | Discards work permanently |
+| `Read(.env*)`, `Read(**/.ssh/**)` | Protects secrets and keys |
+
+Removed from earlier versions on purpose: `Bash(gh *)`, `Bash(npx *)`, `Bash(docker *)`, `Bash(git push origin *)` (it allowed `git push origin main`), `Bash(open *)`, `Bash(cp *)`, `Bash(chmod *)` and `Bash(bash scripts/*)` (any script in any repo you open).
 
 ### About curl
 
-We observed 23 curl calls in real sessions — **100% were to localhost** for API testing (health checks, endpoint verification). If your team needs this, add a specific allow:
+We observed 23 curl calls in real sessions — **100% were to localhost** for API testing. If your team needs this, add a specific allow:
 
 ```json
-"allow": ["Bash(curl *localhost*)"]
+"allow": ["Bash(curl http://localhost*)"]
 ```
-
-This allows local API testing while still blocking curl to external URLs.
 
 ### Config file
 
@@ -216,24 +203,39 @@ See `security/level-2-project.json` in the DTF repo.
 
 ## 6. Level 3 — Team Enforced
 
-**File:** Managed settings via Claude for Teams/Enterprise admin console
+**File:** Managed settings: the claude.ai admin console (server-managed) or `managed-settings.json` deployed by MDM (`/Library/Application Support/ClaudeCode/` on macOS, `/etc/claude-code/` on Linux and WSL, `C:\Program Files\ClaudeCode\` on Windows).
 
 ### What it adds
 
 | Control | Setting | Effect |
 |---------|---------|--------|
-| 🔒 No unsandboxed | `allowUnsandboxedCommands: false` | Every bash command must run in sandbox |
-| 🌐 Managed domains | `allowManagedDomainsOnly: true` | Users can't add their own domains |
-| 📋 Managed rules | `allowManagedPermissionRulesOnly: true` | Users can't add their own allow/deny rules |
-| 🪝 Managed hooks | `allowManagedHooksOnly: true` | Users can't add their own hooks |
+| 🚫 No bypass | `permissions.disableBypassPermissionsMode: "disable"` | `--dangerously-skip-permissions` can't be used |
+| 🧠 Auto mode rules | `autoMode.environment`, `autoMode.hard_deny` | Tells the classifier about your environment and what is never fine, in plain sentences |
+| 🔒 No unsandboxed | `sandbox.allowUnsandboxedCommands: false` | Every bash command must run in the sandbox |
+| 🧱 Fail closed | `sandbox.failIfUnavailable: true` | Claude Code won't start if the sandbox can't run |
+| 🌐 Managed domains | `sandbox.network.allowManagedDomainsOnly: true` | Users can't add their own domains |
+| 🔌 Project MCP | `enableAllProjectMcpServers: false` | A repo's `.mcp.json` servers aren't auto-approved |
+
+Deny rules in managed settings merge with every other scope and can't be removed by a user or a repo.
+
+### Not set on purpose
+
+| Setting | Why not in the template |
+|---------|-------------------------|
+| `allowManagedHooksOnly` | Turns off DTF's own hooks (quality gate, guards, logging) unless you deploy them as managed hooks |
+| `allowManagedPermissionRulesOnly` | Drops every user and project allow rule, including Level 2 |
+| `allowManagedMcpServersOnly` + `allowedMcpServers` | Needs your organization's list of approved servers |
+| `strictKnownMarketplaces` | Needs your organization's approved plugin marketplaces |
+
+Use them for non-developer staff, or once you deploy DTF's hooks and rules centrally.
 
 ### How to apply
 
-1. Go to **claude.ai** → **Admin Settings** → **Claude Code** → **Managed settings**
-2. Paste the contents of `security/level-3-team.json`
-3. Save
+1. Edit `security/level-3-team.json`: the `autoMode` sentences, the domains and the branch name.
+2. Paste it in **claude.ai** → **Admin settings** → **Claude Code** → **Managed settings**, or deploy it as `managed-settings.json`.
+3. On a client, run `claude doctor` ("Managed settings") and `/status` ("Setting sources") to see that it arrived.
 
-These settings are delivered from Anthropic's servers and **take highest precedence** — users cannot override them with local settings files.
+Claude Desktop/Cowork sessions don't fetch server-managed settings: deploy the file by MDM as well if people use them.
 
 ### Config file
 
@@ -241,28 +243,30 @@ See `security/level-3-team.json` in the DTF repo.
 
 ---
 
-## 7. How It Works With --dangerously-skip-permissions
+## 7. How It Works With Auto Mode
 
-This is the most important section. Dream Team worktrees use `--dangerously-skip-permissions` so agents can work autonomously. Here's what that flag actually does:
+Dream Team worktrees launch Claude with `--permission-mode auto`. Earlier versions used `--dangerously-skip-permissions`, which approves everything without review; Anthropic now recommends auto mode instead.
 
-### What `--dangerously-skip-permissions` DOES
+### What auto mode DOES
 
-- Skips interactive **permission prompts** (the "Allow this?" dialogs)
-- Claude doesn't pause to ask before running bash, editing files, etc.
+- Removes routine permission prompts
+- Sends each action to a classifier before it runs. By default it blocks things like `curl | bash`, sending sensitive data out, production deploys and migrations, IAM changes, force push and merging unapproved PRs
+- Reads extra rules from `autoMode` in user or managed settings only, never from a repo's `.claude/settings.json`, so a cloned repo can't widen it
+- Drops broad allow rules such as `Bash(*)` while it runs
 
-### What `--dangerously-skip-permissions` does NOT do
+### What auto mode does NOT do
 
-- **Does NOT bypass deny rules** — if you deny `Bash(rm -rf /)`, it stays denied
-- **Does NOT disable sandbox** — if sandbox is enabled, bash still runs sandboxed
-- **Does NOT bypass network restrictions** — allowed domains still enforced
+- **Does NOT bypass deny rules** — `permissions.deny` is checked before the classifier, in every mode
+- **Does NOT disable the sandbox or the network allowlist**
 - **Does NOT bypass hooks** — PreToolUse/PostToolUse hooks still fire
+- **Does NOT guarantee safety** — the classifier can be wrong; three blocks in a row or 20 in total pause auto mode
 
 ### The security model
 
 ```
 ┌─────────────────────────────────────────────┐
-│  --dangerously-skip-permissions             │
-│  "Don't ask me, just do it"                 │
+│  Auto mode classifier                       │
+│  "Judge each action"                        │
 │                                             │
 │  ┌───────────────────────────────────────┐  │
 │  │  Deny Rules (always enforced)         │  │
@@ -282,7 +286,7 @@ This is the most important section. Dream Team worktrees use `--dangerously-skip
 └─────────────────────────────────────────────┘
 ```
 
-This means: **bypass mode with Level 1+ security is safer than default mode without it.** The bypass removes the prompts (speed), while the deny rules + sandbox provide the actual safety (protection).
+The classifier is the judgement layer. Deny rules, the sandbox and the proxy are the fixed layer, and they are what holds when the classifier is wrong.
 
 ---
 
@@ -296,6 +300,8 @@ When `sandbox.enabled: true`, Claude Code creates an isolated execution environm
 - **Network**: Only allowed domains can be reached (via a local proxy)
 - **Process**: Commands run with restricted system access
 
+The built-in Read, Edit and WebFetch tools, hooks and MCP servers run outside the sandbox: deny rules cover those.
+
 ### Platform support
 
 | Platform | Technology | Install |
@@ -303,17 +309,17 @@ When `sandbox.enabled: true`, Claude Code creates an isolated execution environm
 | macOS | Seatbelt framework | Built-in (no install needed) |
 | Linux | bubblewrap + socat | `apt install bubblewrap socat` |
 | WSL2 | bubblewrap + socat | `apt install bubblewrap socat` |
-| WSL1 | Not supported | Use WSL2 instead |
+| WSL1, native Windows | Not supported | Use WSL2 instead |
 
-### Excluded commands
+### Docker and excluded commands
 
-Some commands need host-level access. These run **outside** the sandbox:
+Docker doesn't work inside the sandbox. An excluded command runs **with your full access**, so the list is kept narrow:
 
 ```json
-"excludedCommands": ["docker", "docker-compose"]
+"excludedCommands": ["docker compose *", "docker ps *", "docker logs *"]
 ```
 
-Docker needs to talk to the Docker daemon socket, which the sandbox blocks. By excluding it, Docker commands work normally while everything else stays sandboxed.
+A bare `"docker"` entry only matches `docker` with no arguments, so earlier versions of this guide didn't actually exclude `docker compose up`. They also allowed `/var/run/docker.sock` inside the sandbox, which gives a sandboxed command the whole host. Both are gone. `docker run` and `docker exec` stay sandboxed (and fail) or go through the ask rules in Level 2. For full container isolation, use a devcontainer.
 
 ### Auto-approve sandboxed bash
 
@@ -321,7 +327,7 @@ Docker needs to talk to the Docker daemon socket, which the sandbox blocks. By e
 "autoAllowBashIfSandboxed": true
 ```
 
-This is the key setting that makes sandbox **improve speed**. Since sandboxed commands can't escape, Claude auto-approves them without prompting you. Fewer interruptions, same safety.
+Sandboxed commands run without a prompt. Deny rules and content-specific ask rules still apply. The default is `false` since v2.1.324, so DTF sets it explicitly.
 
 ---
 
@@ -337,34 +343,24 @@ Bash command → tries to connect to example.com
 Local proxy checks: is example.com in allowedDomains?
        ↓
   YES → connection allowed
-  NO  → 502 Bad Gateway (blocked)
+  NO  → blocked
 ```
 
 ### What the proxy prevents
 
-- **Data exfiltration**: A compromised package can't phone home
-- **Supply chain attacks**: Can't download arbitrary scripts from the internet
+- **Data exfiltration** to unknown servers: a compromised package can't phone home
+- **Supply chain attacks**: can't download arbitrary scripts from the internet
 - **Accidental exposure**: API keys/tokens can't be sent to unknown servers
 
-### What the proxy allows
+### What it doesn't prevent
 
-- **Package installs**: npm, NuGet via their registries
-- **Git operations**: Push/pull via GitHub
-- **Local development**: localhost for dev servers and API testing
-- **Claude API**: Required for Claude Code to function
+- **Exfiltration through allowed domains.** A push to an attacker's GitHub repo or a gist goes through `github.com`. Keep the list short.
+- **Domain fronting.** The proxy decides from the hostname the client sends, not the TLS certificate.
 
 ### Domain wildcards
 
 ```json
 "allowedDomains": ["*.github.com"]  // matches api.github.com, raw.github.com, etc.
-```
-
-### Unix sockets
-
-Docker uses a Unix socket (`/var/run/docker.sock`), not TCP. Allow it separately:
-
-```json
-"allowUnixSockets": ["/var/run/docker.sock"]
 ```
 
 ### Localhost binding
@@ -381,7 +377,7 @@ Dev servers (Vite on :3000, .NET on :5001) need to bind ports on localhost:
 
 ### Evaluation order
 
-**Deny > Ask > Allow** — deny rules always win.
+**Deny > Ask > Allow** — the first matching rule wins, so an allow can't open what a deny or ask covers.
 
 ### Rule syntax
 
@@ -391,37 +387,22 @@ Dev servers (Vite on :3000, .NET on :5001) need to bind ports on localhost:
 | Tool + command | `Bash(npm run *)` | npm run build, npm run test, etc. |
 | Tool + glob | `Read(.env*)` | .env, .env.local, .env.production |
 | Tool + path | `Read(**/.ssh/**)` | Any file under any .ssh directory |
-| Wildcard | `Bash(git *)` | All git commands |
+| Home path | `Read(~/.aws/**)` | Anything under ~/.aws |
+| Wildcard in the middle | `Bash(git push * main)` | git push origin main, git push -u origin main |
 
-### Important: deny rules apply EVEN in bypass mode
+### Bash rules are text matches, not a boundary
 
-```json
-{
-  "permissions": {
-    "deny": ["Bash(rm -rf /)"]  // This CANNOT be bypassed
-  }
-}
-```
+Claude Code matches everything before the first `*` as written. That is why the templates list force push in several positions (`--force`, `-f`, before and after the branch). Even so:
 
-### Recommended deny rules for development
+- `git -C . push origin main` isn't matched by `Bash(git push * main)`
+- `/usr/bin/curl` or `sh -c 'curl …'` isn't matched by `Bash(curl *)`
+- `Read` deny rules don't stop `grep -r` from reading the same file
 
-```json
-"deny": [
-  "Read(.env*)",           // Secrets in env files
-  "Read(**/.ssh/**)",      // SSH keys
-  "Read(**/*credential*)", // Credential files
-  "Read(**/*secret*)",     // Secret files
-  "Bash(rm -rf /)",        // Nuke root
-  "Bash(rm -rf ~)",        // Nuke home
-  "Bash(git push --force *)",   // Destructive force push
-  "Bash(git reset --hard*)",    // Discard all work
-  "Bash(git clean -fd*)"        // Delete untracked files
-]
-```
+The sandbox and the network allowlist are what actually contain a command. Deny rules catch the common, honest mistakes.
 
 ### Why `git push --force-with-lease` is allowed
 
-`--force-with-lease` is the safe version of force push — it checks that you're not overwriting someone else's work. Dream Team uses it for rebasing. Only `--force` (without `--with-lease`) is blocked.
+`--force-with-lease` is the safe version of force push — it checks that you're not overwriting someone else's work. Dream Team uses it for rebasing. Only `--force` and `-f` are blocked, and no push to `main` is allowed in any form.
 
 ---
 
@@ -430,27 +411,44 @@ Dev servers (Vite on :3000, .NET on :5001) need to bind ports on localhost:
 Settings are merged with this precedence (highest wins):
 
 ```
-1. Managed settings (admin console)         ← Highest priority
-2. Command-line arguments (--model, etc.)
-3. Project local  (.claude/settings.local.json)    ← Not committed
-4. Project        (.claude/settings.json)          ← Committed (Level 2)
-5. User local     (~/.claude/settings.local.json)  ← Not committed (Level 1)
-6. User           (~/.claude/settings.json)        ← Your main settings
+1. Managed settings (admin console, MDM, managed-settings.json)   ← Highest priority (Level 3)
+2. Command-line arguments (--settings, --permission-mode, …)
+3. Project local  (<repo>/.claude/settings.local.json)            ← Not committed
+4. Project        (<repo>/.claude/settings.json)                  ← Committed (Level 2)
+5. User           (~/.claude/settings.json)                       ← Your settings (Level 1)
 ```
+
+Lists such as `permissions.deny` and `permissions.allow` are concatenated across all levels, so a deny rule anywhere applies everywhere.
 
 ### Which file for what
 
 | Purpose | File | Committed? |
 |---------|------|-----------|
-| **Your hooks, env, preferences** | `~/.claude/settings.json` | No |
-| **Your security settings (Level 1)** | `~/.claude/settings.local.json` | No |
+| **Your hooks, env, preferences and Level 1** | `~/.claude/settings.json` | No |
 | **Team security settings (Level 2)** | `<repo>/.claude/settings.json` | Yes |
 | **Your project overrides** | `<repo>/.claude/settings.local.json` | No |
-| **Admin lockdown (Level 3)** | Admin console | N/A |
+| **Organization lockdown (Level 3)** | Managed settings | N/A |
 
 ---
 
-## 12. Auditing & Monitoring
+## 12. Untrusted Repos, Skills and MCP
+
+Opening a repo can be the attack. Two Claude Code vulnerabilities, both fixed, show how:
+
+| CVE | Attack | Fixed in |
+|-----|--------|----------|
+| [CVE-2025-59536](https://research.checkpoint.com/2026/rce-and-api-token-exfiltration-through-claude-code-project-files/) | Code execution through hooks in a repo's `.claude/settings.json`, before the trust dialog | Patched |
+| [CVE-2026-21852](https://nvd.nist.gov/vuln/detail/CVE-2026-21852) | API key sent to an attacker through `ANTHROPIC_BASE_URL` in a repo's settings | v2.0.65 |
+
+Before running `claude` in a repo you don't own:
+
+- Read its `.claude/settings.json` and `.mcp.json`: look for hooks, `env` (especially `ANTHROPIC_BASE_URL`) and `enableAllProjectMcpServers`
+- Keep Claude Code updated
+- Treat skills, plugins and MCP servers like dependencies: a skill gets every permission the agent has. Install only what you've read, and run `config-scan.sh`
+
+---
+
+## 13. Auditing & Monitoring
 
 ### Tool usage logging
 
@@ -487,103 +485,110 @@ Audit settings changes in real-time:
 }
 ```
 
+### Check what is in effect
+
+- `claude doctor` — installation, and whether managed settings arrived
+- `/status` — the "Setting sources" line lists every active settings level
+- `/permissions` — the rules in effect and where each comes from
+
 ---
 
-## 13. All Available Settings
+## 14. All Available Settings
 
-### Complete field reference
+The settings below are the ones DTF uses or recommends. The full list is in the [settings reference](https://code.claude.com/docs/en/settings).
 
 <details>
-<summary>Click to expand — all 80+ configurable fields</summary>
+<summary>Click to expand</summary>
 
 #### Permissions
 | Field | Type | Description |
 |-------|------|-------------|
-| `permissions.defaultMode` | string | `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions` |
+| `permissions.defaultMode` | string | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (`auto` and `bypassPermissions` only from user or managed settings) |
 | `permissions.allow` | string[] | Tool patterns to auto-approve |
 | `permissions.ask` | string[] | Tool patterns requiring confirmation |
 | `permissions.deny` | string[] | Tool patterns to always block |
 | `permissions.additionalDirectories` | string[] | Extra dirs Claude can access |
-| `permissions.disableBypassPermissionsMode` | string | Set to `"disable"` to block bypass mode (managed only) |
+| `permissions.disableBypassPermissionsMode` | string | `"disable"` blocks bypass mode |
+| `permissions.disableAutoMode` | string | `"disable"` blocks auto mode |
+
+#### Auto mode
+| Field | Type | Description |
+|-------|------|-------------|
+| `autoMode.environment` | string[] | Plain-language description of your environment for the classifier |
+| `autoMode.allow` | string[] | Actions the classifier should treat as fine |
+| `autoMode.soft_deny` | string[] | Actions the classifier should block unless clearly intended |
+| `autoMode.hard_deny` | string[] | Actions the classifier always blocks. Include `"$defaults"` to keep the built-in list |
 
 #### Sandbox
 | Field | Type | Description |
 |-------|------|-------------|
 | `sandbox.enabled` | boolean | Enable bash sandboxing |
-| `sandbox.autoAllowBashIfSandboxed` | boolean | Auto-approve sandboxed bash |
-| `sandbox.excludedCommands` | string[] | Commands that bypass sandbox |
-| `sandbox.allowUnsandboxedCommands` | boolean | Allow `dangerouslyDisableSandbox` |
-| `sandbox.enableWeakerNestedSandbox` | boolean | Weaker sandbox for Docker/nested |
+| `sandbox.failIfUnavailable` | boolean | Refuse to start if the sandbox can't run |
+| `sandbox.autoAllowBashIfSandboxed` | boolean | Auto-approve sandboxed bash (default `false`) |
+| `sandbox.excludedCommands` | string[] | Commands that run outside the sandbox, with full access |
+| `sandbox.allowUnsandboxedCommands` | boolean | Allow the retry outside the sandbox |
+| `sandbox.credentials` | object | Deny or mask credential files and env vars |
 
 #### Sandbox Network
 | Field | Type | Description |
 |-------|------|-------------|
-| `sandbox.network.allowedDomains` | string[] | Outbound domain whitelist (supports `*` wildcards) |
+| `sandbox.network.allowedDomains` | string[] | Outbound domain allowlist (supports `*` wildcards) |
 | `sandbox.network.allowManagedDomainsOnly` | boolean | Lock to managed domains (managed only) |
-| `sandbox.network.allowUnixSockets` | string[] | Allowed Unix socket paths |
-| `sandbox.network.allowAllUnixSockets` | boolean | Allow all Unix sockets |
+| `sandbox.network.allowUnixSockets` | string[] | Allowed Unix socket paths (never the Docker socket) |
 | `sandbox.network.allowLocalBinding` | boolean | Allow localhost port binding |
-| `sandbox.network.httpProxyPort` | number | Custom HTTP proxy port |
-| `sandbox.network.socksProxyPort` | number | Custom SOCKS5 proxy port |
 
-#### Managed-Only (admin console)
+#### Managed-Only
 | Field | Type | Description |
 |-------|------|-------------|
-| `allowManagedPermissionRulesOnly` | boolean | Lock permission rules |
-| `allowManagedHooksOnly` | boolean | Lock hooks |
-| `allowManagedMcpServersOnly` | boolean | Lock MCP servers |
-| `sandbox.network.allowManagedDomainsOnly` | boolean | Lock network domains |
-| `allow_remote_sessions` | boolean | Allow/block Remote Control |
+| `allowManagedPermissionRulesOnly` | boolean | Only managed permission rules apply |
+| `allowManagedHooksOnly` | boolean | Only managed hooks run |
+| `allowManagedMcpServersOnly` | boolean | Only the managed MCP allowlist applies |
+| `strictKnownMarketplaces` | object[] | Allowed plugin marketplaces |
+| `managedSourcesBehavior` | string | `"merge"` combines admin console and MDM settings |
 
-#### Model & Auth
+#### MCP, Remote Control, Auth
 | Field | Type | Description |
 |-------|------|-------------|
-| `model` | string | Override model (`opus`, `sonnet`, `haiku`, `opusplan`) |
-| `availableModels` | string[] | Restrict selectable models |
-| `effortLevel` | string | Reasoning effort: `low`, `medium`, `high` |
+| `enableAllProjectMcpServers` | boolean | Auto-approve a repo's `.mcp.json` servers (keep `false`) |
+| `allowedMcpServers` / `deniedMcpServers` | object[] | MCP allow/deny lists by `serverUrl` or `serverCommand` |
+| `disableRemoteControl` | boolean | Turn off Remote Control |
 | `apiKeyHelper` | string | Script to generate auth |
 | `forceLoginMethod` | string | `claudeai` or `console` |
+| `availableModels` | string[] | Restrict selectable models |
 
-#### Hooks
+#### Hooks and environment
 | Field | Type | Description |
 |-------|------|-------------|
-| `hooks.PreToolUse` | array | Before tool execution |
-| `hooks.PostToolUse` | array | After tool execution |
-| `hooks.Notification` | array | On notifications |
+| `hooks.PreToolUse` / `hooks.PostToolUse` | array | Before / after tool execution |
 | `hooks.ConfigChange` | array | On config changes |
-
-#### Environment
-| Field | Type | Description |
-|-------|------|-------------|
 | `env` | object | Environment variables for all sessions |
 
 </details>
 
 ---
 
-## 14. FAQ
+## 15. FAQ
 
 ### Does sandbox work on macOS?
-Yes. macOS uses the Seatbelt framework (built-in, no install needed). It's the most mature platform for Claude Code sandboxing.
+Yes. macOS uses the Seatbelt framework (built-in, no install needed).
 
 ### Does sandbox slow things down?
-No measurable difference. The proxy adds <1ms per connection. In practice, sandbox makes Claude **faster** because `autoAllowBashIfSandboxed` eliminates permission prompts.
+Barely. The proxy adds little per connection, and with `autoAllowBashIfSandboxed` Claude stops asking about sandboxed commands, which saves far more time.
 
 ### Can agents escape the sandbox?
-The sandbox is a defense-in-depth measure. Commands excluded from sandbox (`docker`) or using `dangerouslyDisableSandbox` run unrestricted. Deny rules are enforced regardless.
+The sandbox is one layer. Excluded commands and the retry outside the sandbox (`allowUnsandboxedCommands: true`) run unrestricted, which is why Level 3 turns the retry off and keeps the excluded list narrow. Deny rules apply regardless.
 
-### Why not block `--dangerously-skip-permissions`?
-Dream Team worktrees launch Claude with this flag for autonomous operation. The deny rules + sandbox provide the actual safety net. Blocking bypass mode would break the Dream Team workflow. If your organization needs to block it, use Level 3 managed settings with `disableBypassPermissionsMode: "disable"`.
+### Should we block `--dangerously-skip-permissions`?
+Yes, at Level 3. Dream Team sessions now run in auto mode, so blocking bypass with `permissions.disableBypassPermissionsMode: "disable"` breaks nothing.
 
 ### Can I allow curl for localhost only?
 Yes. Add to your allow list:
 ```json
-"allow": ["Bash(curl *localhost*)"]
+"allow": ["Bash(curl http://localhost*)"]
 ```
-This allows local API health checks while blocking external curl.
 
 ### What about MCP servers?
-MCP servers have their own security model. See `allowedMcpServers`, `deniedMcpServers`, and `allowManagedMcpServersOnly` in the settings reference.
+Anthropic doesn't security-audit MCP servers. Keep `enableAllProjectMcpServers: false`, and at Level 3 consider `allowManagedMcpServersOnly` with an `allowedMcpServers` list.
 
 ### How do I audit what Claude has been doing?
 DTF logs all tool calls to `~/.claude/logs/tool-usage.csv`. Run `/security-setup audit` to analyze the data. For enterprise monitoring, use OpenTelemetry export.
@@ -595,5 +600,8 @@ DTF logs all tool calls to `~/.claude/logs/tool-usage.csv`. Run `/security-setup
 - [Claude Code Security Docs](https://code.claude.com/docs/en/security)
 - [Claude Code Sandboxing](https://code.claude.com/docs/en/sandboxing)
 - [Claude Code Permissions](https://code.claude.com/docs/en/permissions)
+- [Auto mode configuration](https://code.claude.com/docs/en/auto-mode-config)
+- [Managed settings](https://code.claude.com/docs/en/managed-settings)
 - [Claude Code Settings Reference](https://code.claude.com/docs/en/settings)
+- [The enterprise guide to securing coding agents](https://claude.com/blog/enterprise-guide-to-securing-coding-agents)
 - [Anthropic Trust Center](https://trust.anthropic.com)

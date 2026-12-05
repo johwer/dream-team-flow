@@ -1,31 +1,60 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "_comment": "DTF Security Level 3 — Team Enforced. Apply via Claude for Teams/Enterprise admin console as managed settings.",
+  "_comment": "DTF Security Level 3 — Team Enforced. Apply as managed settings (admin console or managed-settings.json via MDM). Adjust autoMode, domains and branch names to your organization before use.",
   "permissions": {
+    "disableBypassPermissionsMode": "disable",
     "deny": [
       "Read(.env*)",
       "Read(**/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.npmrc)",
       "Read(**/*credential*)",
       "Read(**/*secret*)",
       "Bash(curl *)",
       "Bash(wget *)",
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)",
+      "Bash(git push --force)",
       "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push -f)",
+      "Bash(git push -f *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh repo delete*)",
       "Bash(git reset --hard*)",
       "Bash(git clean -fd*)"
     ]
   },
+  "autoMode": {
+    "environment": [
+      "Software development on local worktrees. The default branch deploys to production on every push.",
+      "Production databases, production cloud accounts and production logs are off limits to agents."
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Never read, query or copy production personal data.",
+      "Never send source code or data to a third-party service the organization has not approved.",
+      "Never change IAM, repository permissions or branch protection."
+    ]
+  },
   "sandbox": {
     "enabled": true,
+    "failIfUnavailable": true,
     "autoAllowBashIfSandboxed": true,
     "allowUnsandboxedCommands": false,
-    "excludedCommands": ["docker", "docker-compose"],
+    "excludedCommands": ["docker compose *", "docker ps *", "docker logs *"],
     "network": {
       "allowedDomains": [
         "github.com",
         "*.github.com",
-        "api.anthropic.com",
         "registry.npmjs.org",
         "*.npmjs.org",
         "nuget.org",
@@ -33,10 +62,8 @@
         "localhost"
       ],
       "allowManagedDomainsOnly": true,
-      "allowUnixSockets": ["/var/run/docker.sock"],
       "allowLocalBinding": true
     }
   },
-  "allowManagedPermissionRulesOnly": true,
-  "allowManagedHooksOnly": true
+  "enableAllProjectMcpServers": false
 }

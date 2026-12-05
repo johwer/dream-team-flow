@@ -1,15 +1,30 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "_comment": "DTF Security Level 1 — Personal Baseline. Copy to ~/.claude/settings.local.json",
+  "_comment": "DTF Security Level 1 — Personal Baseline. Merge into ~/.claude/settings.json (do not overwrite your existing hooks and env).",
   "permissions": {
     "deny": [
       "Read(.env*)",
       "Read(**/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.npmrc)",
+      "Read(~/.nuget/NuGet/NuGet.Config)",
       "Read(**/*credential*)",
       "Read(**/*secret*)",
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)",
+      "Bash(git push --force)",
       "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push -f)",
+      "Bash(git push -f *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main*)",
       "Bash(git reset --hard*)",
       "Bash(git clean -fd*)"
     ]
@@ -17,20 +32,22 @@
   "sandbox": {
     "enabled": true,
     "autoAllowBashIfSandboxed": true,
-    "excludedCommands": ["docker", "docker-compose"],
+    "excludedCommands": [
+      "docker compose *",
+      "docker ps *",
+      "docker logs *"
+    ],
     "allowUnsandboxedCommands": true,
     "network": {
       "allowedDomains": [
         "github.com",
         "*.github.com",
-        "api.anthropic.com",
         "registry.npmjs.org",
         "*.npmjs.org",
         "nuget.org",
         "*.nuget.org",
         "localhost"
       ],
-      "allowUnixSockets": ["/var/run/docker.sock"],
       "allowLocalBinding": true
     }
   }
