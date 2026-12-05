@@ -109,8 +109,13 @@ Check the result with `/status` (the "Setting sources" line) and `/permissions` 
 |---------|---------|--------|
 | 🏗️ Sandbox | `sandbox.enabled: true` | Bash commands run in an isolated environment |
 | 🌐 Network | `sandbox.network.allowedDomains` | Only GitHub, npm, NuGet, localhost can be reached |
-| 🔑 Secrets | `permissions.deny: Read(...)` | .env, .ssh, AWS, gh, Docker, npm and NuGet credentials blocked from reading |
+| 🔑 Secrets | `permissions.deny: Read(...)` | .env, .ssh, AWS, Azure, kube, gh, Docker, npm, NuGet, `.netrc`, `.git-credentials` and the macOS keychain blocked from reading |
+| 🕵️ Secret dumping | `permissions.deny: Bash(...)` | `security find-*-password`, `gh auth token`, `printenv`, `git config credential*` blocked |
 | 💥 Destructive | `permissions.deny: Bash(...)` | Force push, push to main, `reset --hard`, catastrophic `rm` blocked |
+| 📦 Publishing | `permissions.deny: Bash(...)` | `npm publish`, `dotnet nuget push`, `gh release create`, `gh workflow run`, `gh secret` blocked |
+| 🪝 Persistence | `permissions.deny: Bash(...)` | `sudo`, `crontab`, `launchctl`, `nc`/`ncat`/`socat` blocked; `osascript`, `ssh`, `scp` and global installs ask |
+| 🌐 Strict network | `sandbox.network.strictAllowlist: true` | A host outside the allowlist is denied instead of prompting |
+| 🗑️ Retention | `cleanupPeriodDays: 14` | Local transcripts (which can hold secrets and personal data) are deleted after 14 days instead of 30 |
 | 🐳 Docker | `sandbox.excludedCommands` | `docker compose`, `docker ps`, `docker logs` run outside the sandbox |
 | ⚡ Auto-approve | `sandbox.autoAllowBashIfSandboxed: true` | Sandboxed bash skips permission prompts (default is `false` since v2.1.324) |
 | 🔌 Localhost | `sandbox.network.allowLocalBinding: true` | Dev servers (Vite, dotnet) can bind ports |
@@ -171,6 +176,12 @@ Level 2 adds a **command allowlist**: pre-approved commands Claude can run witho
 | `npx *` | Downloads and runs code from npm |
 | `gh api *` | Can do anything the token can, including deletes |
 | `docker run *`, `docker exec *` | `docker run -v /:/host` reaches the whole machine |
+| `Edit(**/.github/workflows/**)` | A workflow change can expose CI secrets |
+| `Edit(**/Directory.Build.props/.targets)`, `Edit(**/nuget.config)` | MSBuild and NuGet config run code or change package sources at build time |
+| `Edit(**/Dockerfile*)`, `Edit(**/docker-compose*.yml)` | Changes what runs in containers |
+| `Edit(**/CLAUDE.md)`, `Edit(**/AGENTS.md)` | Instruction files steer every later session: a poisoned one persists |
+
+Claude Code already protects `.git`, `.husky`, `.claude`, `.vscode`, shell rc files, `.gitconfig`, `.npmrc`, `.mcp.json` and `.envrc` on its own.
 
 ### Deny list
 
@@ -181,6 +192,8 @@ Level 2 adds a **command allowlist**: pre-approved commands Claude can run witho
 | `git push --force` / `-f` (any position) | Destructive force push (use `--force-with-lease` instead) |
 | `gh pr merge*` | A human merges |
 | `gh repo delete*` | Irreversible |
+| `npm publish`, `dotnet nuget push`, `gh release create`, `gh workflow run`, `gh secret`, `gh variable set` | Publishing and CI secrets are a human decision |
+| `sudo *` | No root from an agent |
 | `rm -rf /`, `rm -rf ~` | Catastrophic filesystem destruction |
 | `git reset --hard*`, `git clean -fd*` | Discards work permanently |
 | `Read(.env*)`, `Read(**/.ssh/**)` | Protects secrets and keys |
@@ -215,6 +228,11 @@ See `security/level-2-project.json` in the DTF repo.
 | 🧱 Fail closed | `sandbox.failIfUnavailable: true` | Claude Code won't start if the sandbox can't run |
 | 🌐 Managed domains | `sandbox.network.allowManagedDomainsOnly: true` | Users can't add their own domains |
 | 🔌 Project MCP | `enableAllProjectMcpServers: false` | A repo's `.mcp.json` servers aren't auto-approved |
+| ⬆️ Minimum version | `requiredMinimumVersion: "2.1.324"` | Old clients ignore newer keys and carry fixed CVEs |
+| 🌐 Strict network | `sandbox.network.strictAllowlist: true` | Unlisted hosts are denied, not prompted |
+| 🗑️ Retention | `cleanupPeriodDays: 14` | Shorter local transcript retention |
+| 🔗 Peers and deep links | `isolatePeerMachines: true`, `disableDeepLinkRegistration: "disable"` | No messages from other machines' sessions; no `claude-cli://` links opening sessions with a pre-filled prompt |
+| 📤 Data out | `env.DISABLE_FEEDBACK_COMMAND`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`, `DISABLE_ERROR_REPORTING` | `/feedback` transcripts (kept 5 years) and survey uploads off |
 
 Deny rules in managed settings merge with every other scope and can't be removed by a user or a repo.
 
@@ -228,6 +246,27 @@ Deny rules in managed settings merge with every other scope and can't be removed
 | `strictKnownMarketplaces` | Needs your organization's approved plugin marketplaces |
 
 Use them for non-developer staff, or once you deploy DTF's hooks and rules centrally.
+
+### Further restrictions to consider
+
+These are not in the templates because they break a common developer flow or need your organization's values. Verify each key against the [settings reference](https://code.claude.com/docs/en/settings-reference) for your version.
+
+| Restriction | Setting | Cost |
+|-------------|---------|------|
+| Lock sign-in to your organization | `forceLoginMethod: "claudeai"`, `forceLoginOrgUUID`, `enforceAnthropicSignIn: true` | Needs your org UUID |
+| Keep file tools inside the project | `permissions.blockWritesOutsideWorkingDirectories`, `blockReadsOutsideWorkingDirectories` | DTF worktrees outside the repo need `additionalDirectories`; the write block removes `EnterWorktree` |
+| Strip credentials from subprocesses | `env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"` | Turns off `autoAllowBashIfSandboxed` |
+| Mask tokens instead of hiding them | `sandbox.credentials.envVars` with `mode: "mask"` | Needs `sandbox.network.tlsTerminate`, experimental |
+| Send every shell command to the classifier | `autoMode.classifyAllShell: true` | Latency on every command |
+| Plugin and skill supply chain | `strictKnownMarketplaces`, `blockedMarketplaces`, `disableSideloadFlags`, `disableSkillShellExecution` | Needs an approved marketplace; `disableSideloadFlags` rejects `--plugin-dir`, `--agents`, `--mcp-config` |
+| MCP servers don't inherit your shell env | `env.CLAUDE_CODE_MCP_ALLOWLIST_ENV: "1"` | Servers that need a token from env must get it explicitly |
+| Policy hooks fail closed | `"onFailure": "block"` on PreToolUse hooks | A broken hook stops work |
+| No artifacts published from sessions | `enableArtifact: false` | Turns off claude.ai artifacts |
+| Headless runs on repos you don't trust | `claude -p --setting-sources user` or `--bare` with `disableAllHooks` | `-p` in an untrusted folder runs its hooks and `.mcp.json` without asking |
+
+For non-developer staff also: `strictPluginOnlyCustomization`, `disableClaudeAiConnectors` (or approve connectors in the admin console), `autoMemoryEnabled: false`, `desktopSessionCleanupPeriodDays`, `disableBrowserExternalNavigation`, and `env.CLAUDE_CODE_DISABLE_CRON: "1"`.
+
+Never set `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` or `OTEL_LOG_RAW_API_BODIES` to `1` unless your collector is approved to hold prompts and personal data.
 
 ### How to apply
 
@@ -604,4 +643,5 @@ DTF logs all tool calls to `~/.claude/logs/tool-usage.csv`. Run `/security-setup
 - [Managed settings](https://code.claude.com/docs/en/managed-settings)
 - [Claude Code Settings Reference](https://code.claude.com/docs/en/settings)
 - [The enterprise guide to securing coding agents](https://claude.com/blog/enterprise-guide-to-securing-coding-agents)
+- [Trail of Bits: claude-code-config](https://github.com/trailofbits/claude-code-config)
 - [Anthropic Trust Center](https://trust.anthropic.com)

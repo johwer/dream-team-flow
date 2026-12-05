@@ -53,7 +53,15 @@
       "Bash(npx *)",
       "Bash(gh api *)",
       "Bash(docker run *)",
-      "Bash(docker exec *)"
+      "Bash(docker exec *)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/Directory.Build.props)",
+      "Edit(**/Directory.Build.targets)",
+      "Edit(**/nuget.config)",
+      "Edit(**/Dockerfile*)",
+      "Edit(**/docker-compose*.yml)",
+      "Edit(**/CLAUDE.md)",
+      "Edit(**/AGENTS.md)"
     ],
     "deny": [
       "Read(.env*)",
@@ -78,7 +86,14 @@
       "Bash(gh pr merge*)",
       "Bash(gh repo delete*)",
       "Bash(git reset --hard*)",
-      "Bash(git clean -fd*)"
+      "Bash(git clean -fd*)",
+      "Bash(npm publish*)",
+      "Bash(dotnet nuget push*)",
+      "Bash(gh release create*)",
+      "Bash(gh workflow run*)",
+      "Bash(gh secret *)",
+      "Bash(gh variable set*)",
+      "Bash(sudo *)"
     ]
   }
 }

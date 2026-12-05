@@ -26,7 +26,40 @@
       "Bash(git push * main *)",
       "Bash(git push *:main*)",
       "Bash(git reset --hard*)",
-      "Bash(git clean -fd*)"
+      "Bash(git clean -fd*)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.azure/**)",
+      "Read(~/.kube/**)",
+      "Read(~/Library/Keychains/**)",
+      "Bash(security find-generic-password*)",
+      "Bash(security find-internet-password*)",
+      "Bash(security dump-keychain*)",
+      "Bash(gh auth token*)",
+      "Bash(printenv*)",
+      "Bash(git config credential*)",
+      "Bash(git config --global credential*)",
+      "Bash(sudo *)",
+      "Bash(crontab *)",
+      "Bash(launchctl *)",
+      "Bash(nc *)",
+      "Bash(ncat *)",
+      "Bash(socat *)",
+      "Bash(npm publish*)",
+      "Bash(dotnet nuget push*)",
+      "Bash(gh release create*)",
+      "Bash(gh workflow run*)",
+      "Bash(gh secret *)",
+      "Bash(gh variable set*)"
+    ],
+    "ask": [
+      "Bash(osascript *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(npm install -g *)",
+      "Bash(dotnet tool install -g *)",
+      "Bash(brew install *)",
+      "Bash(pip install *)"
     ]
   },
   "sandbox": {
@@ -48,7 +81,9 @@
         "*.nuget.org",
         "localhost"
       ],
-      "allowLocalBinding": true
+      "allowLocalBinding": true,
+      "strictAllowlist": true
     }
-  }
+  },
+  "cleanupPeriodDays": 14
 }
